@@ -7,7 +7,7 @@
 |---|---|
 | 엔진 | Unreal Engine 5.7 |
 | 언어 | C++ (일부 Blueprint 연동) |
-| LLM | llama.cpp 로컬 서버 · NVIDIA-Nemotron-3-Nano-4B (Q4_K_M) |
+| LLM | llama.cpp 로컬 서버 · gemma-4-12B-it-QAT-Q4_0.gguf |
 | 규모 | 약 3,000줄 / 20개 클래스 |
 | 팀 | 5인 (팀장 · 주 프로그래머) |
 | 원 저장소 | Perforce (팀 공용) |

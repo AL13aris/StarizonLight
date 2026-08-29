@@ -70,26 +70,24 @@ void AShipBase::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    // 입력값(Target)을 실제 반영값(Current)으로 서서히 근접시킴 
+    // 입력값(Target)을 실제 반영값(Current)으로 서서히 근접시킴
     // — 급조작 방지, InputInterpSpeed가 클수록 반응이 빠름
     CurrentSailPower = FMath::FInterpTo(CurrentSailPower, TargetSailPower, DeltaTime, InputInterpSpeed);
     CurrentTurnInput = FMath::FInterpTo(CurrentTurnInput, TargetTurnInput, DeltaTime, InputInterpSpeed);
 
-    // FTimeline은 자동 재생되지 않으므로 
+    // FTimeline은 자동 재생되지 않으므로
     // 매 프레임 직접 갱신해줘야 닻 연출이 진행됨
     AnchorTimeline.TickTimeline(DeltaTime);
 
-    // 돛이 펴져 있어야만 조향/추진 가능 
+    // 돛이 펴져 있어야만 조향/추진 가능
     // (돛 접힌 상태에선 배가 반응 안 해야 자연스러움)
     if (CurrentSailPower > 0.f)
     {
-        // Z축(Yaw) 방향 토크 적용 — CurrentTurnInput(-1~1)에 
-        // 큰 계수를 곱해 실제 회전력으로 변환
         // Z축(Yaw) 방향 토크 적용 — CurrentTurnInput(-1~1)에 계수를 곱해 회전 각가속도로 변환
-// bAccelChange=true이므로 질량 무시, 값이 곧 도/초² 단위
+        // bAccelChange=true이므로 질량 무시, 값이 곧 도/초² 단위
         HullMesh->AddTorqueInDegrees(FVector(0.f, 0.f, CurrentTurnInput * TurnTorqueStrength), NAME_None, true);
-        
-        // 닻이 내려가 있으면(bIsAnchorUntied == false) 
+
+        // 닻이 내려가 있으면(bIsAnchorUntied == false)
         // 전진은 막되, 조향(제자리 회전)은 허용
         if (bIsAnchorUntied)
         {
@@ -100,13 +98,37 @@ void AShipBase::Tick(float DeltaTime)
             const FVector FlatForward = FRotationMatrix(YawOnlyRotation).GetUnitAxis(EAxis::X);
             // 전진 방향(뱃머리) × 돛 전개율 × 최대 추진력 × 바람 추진력 = 최종 추진력
             const FVector Force = FlatForward * CurrentSailPower * ForceMax * WindMultiplier;
-            const FVector ForceLocation = HullMesh->GetComponentLocation() + FVector(0.f, 0.f, ForceApplyOffsetZ);
+
+            // 오프셋을 배의 로컬 좌표계 기준으로 변환 — 배가 기울어도 힘 적용 지점이 항상 선체 기준 아래를 가리키게 함
+            const FVector LocalOffset = GetActorRotation().RotateVector(FVector(0.f, 0.f, ForceApplyOffsetZ));
+            const FVector ForceLocation = HullMesh->GetComponentLocation() + LocalOffset;
             HullMesh->AddForceAtLocation(Force, ForceLocation);
-            // 임시 디버그 로그
-            //UE_LOG(LogTemp, Warning, TEXT("ForceXYZ=%s, ActorForward=%s, Location=%s"),
-                //*Force.ToString(), *GetActorForwardVector().ToString(), *GetActorLocation().ToString());
-            HullMesh->AddForce(Force);
         }
+    }
+
+    // 롤/피치를 원래(수평) 상태로 되돌리는 복원 토크 — 기울어진 각도에 비례해서 반대로 밀어줌
+    FRotator CurrentRotation = GetActorRotation();
+    const FVector RestoringTorque = FVector(-CurrentRotation.Roll, -CurrentRotation.Pitch, 0.f) * SelfRightingStrength;
+    HullMesh->AddTorqueInDegrees(RestoringTorque, NAME_None, true);
+    // 그래도 순간적으로 각도를 넘어서는 경우를 대비한 최종 안전장치 (하드 클램프)
+    bool bNeedsClamp = false;
+
+    if (FMath::Abs(CurrentRotation.Roll) > MaxTiltAngle)
+    {
+        CurrentRotation.Roll = FMath::Clamp(CurrentRotation.Roll, -MaxTiltAngle, MaxTiltAngle);
+        bNeedsClamp = true;
+    }
+
+    if (FMath::Abs(CurrentRotation.Pitch) > MaxTiltAngle)
+    {
+        CurrentRotation.Pitch = FMath::Clamp(CurrentRotation.Pitch, -MaxTiltAngle, MaxTiltAngle);
+        bNeedsClamp = true;
+    }
+
+    if (bNeedsClamp)
+    {
+        SetActorRotation(CurrentRotation);
+        HullMesh->SetPhysicsAngularVelocityInDegrees(FVector(0.f, 0.f, HullMesh->GetPhysicsAngularVelocityInDegrees().Z));
     }
 
 }

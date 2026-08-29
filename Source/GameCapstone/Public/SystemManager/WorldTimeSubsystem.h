@@ -36,6 +36,10 @@ public:
 	/** 세이브 로드 시 복원용 */
 	void SetCurrentDay(int32 Day) { CurrentDay = Day; AccumulatedGameMinutes = 0.f; }
 
+	/** 시간을 지정 일수만큼 강제로 진행 (여관 취침/디버그 등). 하루씩 OnGameDayChanged를 Broadcast함. */
+	UFUNCTION(BlueprintCallable, Category = "Time")
+	void AdvanceDays(int32 Days);
+
 	// ===== 델리게이트 =====
 
 	/** 게임 내 날짜가 바뀔 때마다 Broadcast — 상인 리필 계산(3.4) 등이 구독 */

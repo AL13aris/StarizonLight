@@ -16,3 +16,12 @@ void UWorldTimeSubsystem::Tick(float DeltaTime)
 		OnGameDayChanged.Broadcast(CurrentDay);
 	}
 }
+
+void UWorldTimeSubsystem::AdvanceDays(int32 Days)
+{
+	for (int32 d = 0; d < Days; ++d)
+	{
+		++CurrentDay;
+		OnGameDayChanged.Broadcast(CurrentDay);
+	}
+}

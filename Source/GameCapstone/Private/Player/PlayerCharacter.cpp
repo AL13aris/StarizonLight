@@ -7,6 +7,9 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Player/Interactable.h"
+#include "Player/InventorySubsystem.h"
+#include "SystemManager/StarizonGameInstance.h"
+#include "SystemManager/WorldTimeSubsystem.h"
 
 // Sets default values
 APlayerCharacter::APlayerCharacter()
@@ -161,5 +164,62 @@ void APlayerCharacter::OnOverlapEnd(UPrimitiveComponent* OverlappedComp, AActor*
 	{
 		CurrentInteractable = nullptr;
 	}
+}
+
+// ===== 디버그 콘솔 명령 (테스트 전용) =====
+
+void APlayerCharacter::Debug_AddItem(FName ItemID, int32 Qty)
+{
+	UInventorySubsystem* Inv = GetGameInstance() ? GetGameInstance()->GetSubsystem<UInventorySubsystem>() : nullptr;
+	if (!Inv)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Debug_AddItem: InventorySubsystem 없음"));
+		return;
+	}
+	Inv->AddItem(ItemID, Qty);
+	UE_LOG(LogTemp, Log, TEXT("Debug_AddItem: %s +%d (현재 %d)"), *ItemID.ToString(), Qty, Inv->GetItemCount(ItemID));
+}
+
+void APlayerCharacter::Debug_PrintInventory()
+{
+	UInventorySubsystem* Inv = GetGameInstance() ? GetGameInstance()->GetSubsystem<UInventorySubsystem>() : nullptr;
+	if (!Inv)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Debug_PrintInventory: InventorySubsystem 없음"));
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("===== 인벤토리 ====="));
+	for (const FItemSlot& Slot : Inv->GetAllItems())
+	{
+		UE_LOG(LogTemp, Log, TEXT("  %s x%d (거래품=%s)"), *Slot.ItemID.ToString(), Slot.Quantity, Slot.bIsTradeGood ? TEXT("O") : TEXT("X"));
+	}
+	UE_LOG(LogTemp, Log, TEXT("==================="));
+}
+
+void APlayerCharacter::Debug_CompleteQuest(FName MerchantID)
+{
+	UStarizonGameInstance* GI = GetGameInstance<UStarizonGameInstance>();
+	if (!GI)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Debug_CompleteQuest: StarizonGameInstance 아님"));
+		return;
+	}
+	FQuestData Completed;
+	FString FailReason;
+	const bool bOK = GI->TryCompleteQuest(MerchantID, Completed, FailReason);
+	UE_LOG(LogTemp, Log, TEXT("Debug_CompleteQuest(%s): %s%s"),
+		*MerchantID.ToString(), bOK ? TEXT("성공") : TEXT("실패 - "), bOK ? TEXT("") : *FailReason);
+}
+
+void APlayerCharacter::Debug_SkipDay(int32 Days)
+{
+	UWorldTimeSubsystem* Time = GetGameInstance() ? GetGameInstance()->GetSubsystem<UWorldTimeSubsystem>() : nullptr;
+	if (!Time)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Debug_SkipDay: WorldTimeSubsystem 없음"));
+		return;
+	}
+	Time->AdvanceDays(FMath::Max(1, Days));
+	UE_LOG(LogTemp, Log, TEXT("Debug_SkipDay: %d일 경과 → 현재 Day %d"), FMath::Max(1, Days), Time->GetCurrentDay());
 }
 

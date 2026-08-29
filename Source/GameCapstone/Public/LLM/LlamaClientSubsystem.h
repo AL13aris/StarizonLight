@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -38,14 +38,13 @@ public:
 	 * 퀘스트 생성 요청 (핵심 함수).
 	 * @param MerchantID       상인 식별자 (예: "port1_merchant_02")
 	 * @param MerchantInventory 상인이 실제 보유한 아이템 목록 — quest_type/target 결정에 사용됨
-	 * @param MaxStockLookup   아이템ID → MaxStock. [TODO] 6.4 완성 후 DataTable 조회 결과로 교체
 	 * @param PersonalityTag   상인 성격 (프롬프트에 포함되어 문체에 반영)
 	 * @param OnComplete       완료 시 호출될 콜백. bSuccess=false면 Quest는 무의미한 값
+	 * MaxStock/BasePrice는 UStarizonGameInstance의 FTradeGoodData 조회로 내부에서 처리.
 	 */
 	void RequestQuest(
 		FName MerchantID,
 		const TArray<FItemSlot>& MerchantInventory,
-		const TMap<FName, int32>& MaxStockLookup,
 		const FString& PersonalityTag,
 		TFunction<void(bool bSuccess, const FQuestData& Quest)> OnComplete);
 
@@ -59,33 +58,56 @@ public:
 	void RequestDummyQuestForTesting();
 
 	/**
-	 * 보상 계산 (기획서 5.6 — LLM이 아니라 게임 로직이 계산).
-	 * [TODO] 6.4 FTradeGoodData(김하선 작업)가 완성되면 실제 시장가를 여기서 조회하도록 교체.
-	 * 지금은 임시 고정 단가(PlaceholderUnitPrice)로 계산.
+	 * 거래 대금 계산 (기획서 5.6 — LLM이 아니라 게임 로직이 계산).
+	 * Fetch면 플레이어가 받을 판매대금, Sell이면 플레이어가 낼 구매대금.
+	 * 단가는 UStarizonGameInstance::GetItemBasePrice()(FTradeGoodData) 조회. 데이터 없으면 10.
+	 * @return gold 아이템 1개짜리 배열 (금액 = TargetAmount × BasePrice × DifficultyMultiplier)
 	 */
 	UFUNCTION(BlueprintCallable, Category = "LLM|Reward")
-	static TArray<FItemSlot> CalculateReward(FName TargetItemID, int32 TargetAmount, float DifficultyMultiplier = 1.0f);
+	TArray<FItemSlot> CalculateReward(FName TargetItemID, int32 TargetAmount, float DifficultyMultiplier = 1.0f) const;
 
 private:
 	/**
-	 * [신규] 재고 상태를 보고 quest_type / target_item_id / target_amount를 코드가 확정.
+	 * 재고 상태를 보고 quest_type / target_item_id / target_amount를 코드가 확정.
 	 * 절대 수량이 아니라 "그 아이템의 MaxStock 대비 비율"로 판단 — 아이템마다 최대재고가
-	 * 다르므로(예: 다이아몬드 MaxStock=1 vs 식량 MaxStock=70), 절대값 기준보다 정확함.
+	 * 다르므로(예: Diamond MaxStock=1 vs Wheat MaxStock=40), 절대값 기준보다 정확함.
 	 * 비율 25% 미만 → 부족(Fetch), 75% 이상 → 과다(Sell). 해당 없으면 false.
-	 * @param MaxStockLookup 아이템ID → MaxStock. [TODO] 6.4 FTradeGoodData(DataTable)가
-	 *   완성되면 그 테이블에서 조회한 값을 넘기도록 교체. 지금은 더미/기본값으로 테스트.
+	 * MaxStock은 UStarizonGameInstance::GetItemMaxStock()(FTradeGoodData) 조회. 데이터 없으면 50.
 	 */
-	bool DecideQuestParameters(const TArray<FItemSlot>& Inventory, const TMap<FName, int32>& MaxStockLookup, FName& OutItemID, EQuestType& OutType, int32& OutAmount) const;
+	bool DecideQuestParameters(
+		const TArray<FItemSlot>& Inventory,
+		FName& OutItemID,
+		EQuestType& OutType,
+		int32& OutAmount) const;
 
 	void OnHttpResponseReceived(
 		FHttpRequestPtr Request,
 		FHttpResponsePtr Response,
 		bool bWasSuccessful,
 		FName MerchantID,
+		FString PersonalityTag,
 		FName DecidedItemID,
 		EQuestType DecidedType,
 		int32 DecidedAmount,
+		int32 AttemptNumber,
 		TFunction<void(bool, const FQuestData&)> OnComplete);
+
+	void SendQuestRequest(
+		FName MerchantID, 
+		const FString& PersonalityTag, 
+		FName DecidedItemID, 
+		EQuestType DecidedType, 
+		int32 DecidedAmount, 
+		int32 AttemptNumber, 
+		TFunction<void(bool, const FQuestData&)> OnComplete);
+
+	FQuestData BuildFallbackQuest(
+		FName MerchantID, 
+		FName DecidedItemID, 
+		EQuestType DecidedType, 
+		int32 DecidedAmount) const;
+
+	static constexpr int32 MaxRetryAttempts = 1;
 
 	/** 게임상태 → JSON 직렬화. 이제 quest_type/target 등은 이미 확정된 값을 그대로 전달만 함 */
 	FString BuildRequestPayload(FName MerchantID, const FString& PersonalityTag, FName DecidedItemID, EQuestType DecidedType, int32 DecidedAmount) const;

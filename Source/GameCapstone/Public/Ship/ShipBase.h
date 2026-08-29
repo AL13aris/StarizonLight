@@ -90,6 +90,11 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "Movement")
     float TurnTorqueStrength = 10.f; // 조향 토크 계수 (bAccelChange=true라 각가속도 도/초²로 직접 작용)
 
+    UPROPERTY(EditDefaultsOnly, Category = "Movement")
+    float MaxTiltAngle = 20.f; // 롤/피치 최대 허용 각도(도) — 넘으면 강제로 되돌림
+
+    UPROPERTY(EditDefaultsOnly, Category = "Movement")
+    float SelfRightingStrength = 5.f; // 기울어진 각도에 비례해 원위치로 되돌리는 힘의 세기
 
     UPROPERTY(EditAnywhere, Category = "Wind")
     FName MastSocketName;

@@ -92,4 +92,23 @@ public:
 	UFUNCTION()
 	void OnOverlapEnd(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
+	// ===== 디버그 콘솔 명령 (테스트 전용 — 검증 끝나면 제거) =====
+	// 사용법: PIE 중 ` 키로 콘솔 열고 아래 명령 입력
+	//   Debug_AddItem food 22      → 인벤토리에 food 22개 추가
+	//   Debug_PrintInventory        → 현재 인벤토리 전체를 로그로 출력
+	//   Debug_CompleteQuest test_merchant → 해당 상인 퀘스트 완료 강제 시도
+
+	UFUNCTION(Exec)
+	void Debug_AddItem(FName ItemID, int32 Qty);
+
+	UFUNCTION(Exec)
+	void Debug_PrintInventory();
+
+	UFUNCTION(Exec)
+	void Debug_CompleteQuest(FName MerchantID);
+
+	// Debug_SkipDay 3   → 게임 내 시간을 3일 강제로 넘김 (상인 재고 리필 확인용)
+	UFUNCTION(Exec)
+	void Debug_SkipDay(int32 Days);
+
 };

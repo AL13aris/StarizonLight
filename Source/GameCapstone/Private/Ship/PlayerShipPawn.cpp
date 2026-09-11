@@ -4,6 +4,7 @@
 #include "Ship/PlayerShipPawn.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Components/ArrowComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
@@ -21,15 +22,60 @@ APlayerShipPawn::APlayerShipPawn()
     FollowCamera->SetupAttachment(CameraArm, USpringArmComponent::SocketName);
     FollowCamera->bUsePawnControlRotation = false;
 
+    // 조준 카메라 마커 (우현 기준). 뷰포트에서 옮겨서 위치/방향 조정.
+    AimCameraArrow = CreateDefaultSubobject<UArrowComponent>(TEXT("AimCameraArrow"));
+    AimCameraArrow->SetupAttachment(RootComponent);
+    AimCameraArrow->SetRelativeLocationAndRotation(FVector(300.f, 700.f, 150.f), FRotator(-12.f, 90.f, 0.f));
+    // 게임 중엔 안 그려짐(bHiddenInGame 기본 true). 런타임에 트랜스폼만 읽으므로 컴포넌트 자체는 유지.
+#if WITH_EDITORONLY_DATA
+    AimCameraArrow->ArrowColor = FColor(80, 180, 255);
+    AimCameraArrow->ArrowSize = 2.f;
+#endif
 }
 
 void APlayerShipPawn::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    if (CameraArm)
+    if (!CameraArm)
     {
-        CameraArm->TargetArmLength = FMath::FInterpTo(CameraArm->TargetArmLength, TargetZoomDistance, DeltaTime, ZoomInterpSpeed);
+        return;
+    }
+
+    // 조준 상태에 따라 0↔1 보간
+    AimBlend = FMath::FInterpTo(AimBlend, bIsAiming ? 1.f : 0.f, DeltaTime, AimCameraBlendSpeed);
+
+    // 스프링암 줌 거리는 항상 보간 (조준 중엔 카메라가 암에서 떨어져 나가므로 결과엔 영향 없음)
+    CameraArm->TargetArmLength = FMath::FInterpTo(CameraArm->TargetArmLength, TargetZoomDistance, DeltaTime, ZoomInterpSpeed);
+
+    if (AimBlend > KINDA_SMALL_NUMBER && AimCameraArrow)
+    {
+        // 조준 중(또는 복귀 중) — FollowCamera를 스프링암 소켓 ↔ 조준 화살표 위치 사이로 이동.
+        // 화살표의 배 로컬 트랜스폼을 발사 쪽에 맞게 미러
+        FTransform LocalXform = AimCameraArrow->GetRelativeTransform();
+        if (!bAimingRightSide)
+        {
+            FVector L = LocalXform.GetLocation();  L.Y = -L.Y;
+            FRotator R = LocalXform.Rotator();     R.Yaw = -R.Yaw; R.Roll = -R.Roll;
+            LocalXform.SetLocation(L);
+            LocalXform.SetRotation(R.Quaternion());
+        }
+
+        // 배 트랜스폼 기준 월드 변환 + 마우스 조준 오프셋
+        const FTransform WorldXform = LocalXform * GetActorTransform();
+        FRotator AimRot = WorldXform.Rotator();
+        AimRot.Yaw   += AimYawOffset;
+        AimRot.Pitch += AimPitchOffset;
+
+        const FTransform SocketXform = CameraArm->GetSocketTransform(USpringArmComponent::SocketName);
+        const FVector BlendLoc = FMath::Lerp(SocketXform.GetLocation(), WorldXform.GetLocation(), AimBlend);
+        const FQuat   BlendRot = FQuat::Slerp(SocketXform.GetRotation(), AimRot.Quaternion(), AimBlend);
+        FollowCamera->SetWorldLocationAndRotation(BlendLoc, BlendRot);
+    }
+    else
+    {
+        // 평상시 — FollowCamera는 스프링암 소켓에 딱 붙음
+        FollowCamera->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
     }
 }
 
@@ -59,6 +105,14 @@ void APlayerShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
             Subsystem->AddMappingContext(ShipMappingContext, 0);
         }
     }
+
+    // [진단 — 검증 후 제거] BP에서 Input 슬롯이 채워졌는지 확인
+    UE_LOG(LogTemp, Warning, TEXT("[Ship Input] IMC=%s | Sail=%s Turn=%s FireCannon=%s Aim=%s Look=%s Anchor=%s Zoom=%s Interact=%s"),
+        ShipMappingContext ? TEXT("O") : TEXT("NULL"),
+        IA_Sail ? TEXT("O") : TEXT("NULL"), IA_Turn ? TEXT("O") : TEXT("NULL"),
+        IA_FireCannon ? TEXT("O") : TEXT("NULL"), IA_Aim ? TEXT("O") : TEXT("NULL"),
+        IA_Look ? TEXT("O") : TEXT("NULL"), IA_Anchor ? TEXT("O") : TEXT("NULL"),
+        IA_Zoom ? TEXT("O") : TEXT("NULL"), IA_Interact ? TEXT("O") : TEXT("NULL"));
 }
 
 void APlayerShipPawn::OnInteract_Implementation(AActor* InstigatorActor)
@@ -84,15 +138,24 @@ void APlayerShipPawn::ResetZoom()
     TargetZoomDistance = MaxZoomDistance;
 }
 
-void APlayerShipPawn::FireAimedCannon()
+bool APlayerShipPawn::IsCameraOnRightSide() const
 {
     const FVector ShipForward = GetActorForwardVector();
     const FVector CameraForward = FollowCamera ? FollowCamera->GetForwardVector() : ShipForward;
-    const float Side = FVector::CrossProduct(ShipForward, CameraForward).Z;
+    return FVector::CrossProduct(ShipForward, CameraForward).Z >= 0.f;
+}
+
+void APlayerShipPawn::FireAimedCannon()
+{
+    // 조준 중이면 시작 시점에 고정한 쪽으로, 아니면 실시간 카메라 방향으로 판별
+    const bool bRight = bIsAiming ? bAimingRightSide : IsCameraOnRightSide();
 
     const FRotator AimOffset(AimPitchOffset, AimYawOffset, 0.f);
 
-    if (Side >= 0.f)
+    UE_LOG(LogTemp, Warning, TEXT("[FireAimedCannon] 호출됨 → %s (조준중=%d, Yaw=%.1f Pitch=%.1f)"),
+        bRight ? TEXT("우현(Right)") : TEXT("좌현(Left)"), bIsAiming, AimYawOffset, AimPitchOffset);
+
+    if (bRight)
     {
         FireCannonRight(AimOffset);
     }
@@ -167,7 +230,13 @@ void APlayerShipPawn::HandleTurnInput(const FInputActionValue& Value)
 void APlayerShipPawn::HandleAimStarted(const FInputActionValue& Value)
 {
     bIsAiming = true;
+    bAimingRightSide = IsCameraOnRightSide(); // 조준 시작 시점의 카메라 방향으로 발사 쪽 고정
+    AimYawOffset = 0.f;
+    AimPitchOffset = 0.f;
+    SetAimObstructionHidden(true);
     OnAimStateChanged(true);
+    UE_LOG(LogTemp, Warning, TEXT("[Aim] 조준 시작 → %s현. 카메라가 발사 방향으로 전환됨"),
+        bAimingRightSide ? TEXT("우") : TEXT("좌"));
 }
 
 void APlayerShipPawn::HandleAimCompleted(const FInputActionValue& Value)
@@ -175,7 +244,21 @@ void APlayerShipPawn::HandleAimCompleted(const FInputActionValue& Value)
     bIsAiming = false;
     AimYawOffset = 0.f;
     AimPitchOffset = 0.f;
+    SetAimObstructionHidden(false);
     OnAimStateChanged(false);
+}
+
+void APlayerShipPawn::SetAimObstructionHidden(bool bShouldHide)
+{
+    TArray<USceneComponent*> Comps;
+    GetComponents<USceneComponent>(Comps);
+    for (USceneComponent* C : Comps)
+    {
+        if (C && C->ComponentHasTag(TEXT("HideOnAim")))
+        {
+            C->SetVisibility(!bShouldHide, /*bPropagateToChildren=*/true);
+        }
+    }
 }
 
 void APlayerShipPawn::HandleAnchorToggle(const FInputActionValue& Value)

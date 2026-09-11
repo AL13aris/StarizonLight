@@ -12,6 +12,7 @@
  */
 class USpringArmComponent;
 class UCameraComponent;
+class UArrowComponent;
 class APlayerCharacter;
 class UInputAction;
 class UInputMappingContext;
@@ -40,6 +41,11 @@ protected:
     UPROPERTY(VisibleAnywhere, Category = "Camera")
     UCameraComponent* FollowCamera;
 
+    // 조준 카메라 마커 — 뷰포트에서 이 화살표를 원하는 위치/방향으로 옮기면 조준 시 카메라가 여기로 이동.
+    // 우현 기준. 좌현 발사면 자동 미러(Y·Yaw·Roll 부호 반전).
+    UPROPERTY(VisibleAnywhere, Category = "Camera")
+    UArrowComponent* AimCameraArrow;
+
     // ================= Camera Zoom =================
 public:
     void ZoomIn();
@@ -58,6 +64,14 @@ protected:
 
     float TargetZoomDistance = 6500.f;
 
+    // ── 조준(IA_Aim) 중 카메라 ──
+    // 조준하면 FollowCamera가 AimCameraArrow(발사하는 쪽, 좌현은 자동 미러) 위치/방향으로 이동.
+    // 마우스로 조준 조절 시 그 위에 AimYaw/PitchOffset(±AimAdjustRange) 추가.
+    UPROPERTY(EditDefaultsOnly, Category = "Camera")
+    float AimCameraBlendSpeed = 6.f;      // 전환 속도
+
+    float AimBlend = 0.f;                 // 0=평상시, 1=완전 조준뷰 (Tick에서 보간)
+
     // ================= Movement Input =================
 protected:
     UPROPERTY(EditDefaultsOnly, Category = "Movement")
@@ -72,10 +86,18 @@ protected:
     float AimAdjustSpeed = 60.f; // 마우스 입력 대비 조준 이동 속도, 임시값
 
     bool bIsAiming = false;
+    bool bAimingRightSide = true;   // 조준 시작 시점의 좌/우현 판별을 고정 (오버헤드 카메라에선 실시간 판별 불가)
     float AimYawOffset = 0.f;
     float AimPitchOffset = 0.f;
 
     void FireAimedCannon();
+
+    // 카메라 시선이 배 기준 우현 쪽인지 (CrossProduct(ShipForward, CameraForward).Z 부호)
+    bool IsCameraOnRightSide() const;
+
+    // 조준 중 시야를 가리는 컴포넌트 숨김/복원.
+    // BP에서 거슬리는 메시(밧줄/삭구/마스트 등)에 컴포넌트 태그 "HideOnAim"을 달면 대상이 됨.
+    void SetAimObstructionHidden(bool bShouldHide);
 
     // 블루프린트 쪽 UI(궤적선 위젯)가 이 이벤트들을 받아서 표시/숨김/갱신
     UFUNCTION(BlueprintImplementableEvent, Category = "Combat")

@@ -110,11 +110,28 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "Combat")
     float ReloadTime = 3.0f;
 
+    // 함포 발사 위치들 — 좌/우 기준점(LeftCannonPoint/RightCannonPoint)에서 배의 앞뒤축 기준 로컬 오프셋.
+    // 목록의 각 위치에서 포탄이 1발씩 나감 (브로드사이드). 비어 있으면 기준점에서 1발.
+    // 예: 뱃머리~배꼬리 5문 → { (400,0,0),(200,0,0),(0,0,0),(-200,0,0),(-400,0,0) }
+    UPROPERTY(EditDefaultsOnly, Category = "Combat")
+    TArray<FVector> CannonMuzzleOffsets;
+
+    // 명중률(UCombatComponent::CalculateHitChance) 계산용 조준 트레이스 최대 사거리(cm). 목표 못 맞히면 이 거리로 간주
+    UPROPERTY(EditDefaultsOnly, Category = "Combat")
+    float MaxCannonRange = 40000.f;
+
+    // 명중률 0%일 때의 탄퍼짐 반각(도). 명중률이 높을수록 이 값에 비례해 좁아짐 (100%면 0)
+    UPROPERTY(EditDefaultsOnly, Category = "Combat")
+    float MaxSpreadHalfAngleDegrees = 7.f;
+
     float LastFireTimeLeft = -100.f;
     float LastFireTimeRight = -100.f;
 
     bool CanFireLeft() const;
     bool CanFireRight() const;
+
+    // 지정 기준점에서 ShotsPerVolley발을 부채꼴로 스폰
+    void SpawnVolley(class USceneComponent* MuzzlePoint, FRotator AimOffset);
 
     UPROPERTY(EditDefaultsOnly, Category = "Combat")
     TSubclassOf<ACannonballProjectile> ProjectileClass;

@@ -21,6 +21,7 @@ public:
 	ACannonballProjectile();
 protected:
     virtual void BeginPlay() override;
+    virtual void LifeSpanExpired() override; // [진단 — 검증 후 제거] 수명 만료로 소멸 시 로그
 
     UFUNCTION()
     void OnHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
@@ -39,6 +40,6 @@ protected:
     float Damage = 25.f;
 
     UPROPERTY(EditDefaultsOnly, Category = "Projectile")
-    float LifeSpanSeconds = 5.f;
+    float LifeSpanSeconds = 12.f;
 
 };

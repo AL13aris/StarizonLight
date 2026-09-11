@@ -29,24 +29,42 @@ ACannonballProjectile::ACannonballProjectile()
     ProjectileMovement->ProjectileGravityScale = 0.5f; // 포물선 궤적, 값은 나중에 튜닝
 
     CollisionComponent->OnComponentHit.AddDynamic(this, &ACannonballProjectile::OnHit);
-
-    InitialLifeSpan = LifeSpanSeconds; // 아무것도 안 맞아도 일정 시간 후 자동 소멸
 }
 
 void ACannonballProjectile::BeginPlay()
 {
     Super::BeginPlay();
+
+    // 자동 소멸 시간 — BP에서 편집한 LifeSpanSeconds가 여기서 반영됨 (생성자에서 하면 C++ 기본값만 잡힘)
+    SetLifeSpan(LifeSpanSeconds);
+
+    // 발사한 배와는 충돌 자체를 무시 — 스폰 지점이 선체에 가까워도 자기 배에 걸려 즉시 사라지지 않게
+    if (AActor* FiringActor = GetOwner())
+    {
+        CollisionComponent->IgnoreActorWhenMoving(FiringActor, true);
+    }
+}
+
+void ACannonballProjectile::LifeSpanExpired()
+{
+    UE_LOG(LogTemp, Warning, TEXT("[Cannonball] 수명(%.1fs) 만료로 소멸 — 위치 %s"),
+        LifeSpanSeconds, *GetActorLocation().ToString()); // [진단 — 검증 후 제거]
+    Super::LifeSpanExpired();
 }
 
 void ACannonballProjectile::OnHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
-    // 자기 자신이나 발사한 배(Owner)는 무시
-    if (OtherActor && OtherActor != this && OtherActor != GetOwner())
+    // 자기 자신 / 발사한 배 / 다른 포탄은 무시 — 파괴하지 않고 그대로 비행
+    if (!OtherActor || OtherActor == this || OtherActor == GetOwner() || OtherActor->IsA<ACannonballProjectile>())
     {
-        if (OtherActor->GetClass()->ImplementsInterface(UDamageable::StaticClass()))
-        {
-            IDamageable::Execute_ApplyDamage(OtherActor, Damage);
-        }
+        return;
+    }
+
+    UE_LOG(LogTemp, Warning, TEXT("[Cannonball] 명중: %s"), *OtherActor->GetName()); // [진단 — 검증 후 제거]
+
+    if (OtherActor->GetClass()->ImplementsInterface(UDamageable::StaticClass()))
+    {
+        IDamageable::Execute_ApplyDamage(OtherActor, Damage);
     }
 
     Destroy();

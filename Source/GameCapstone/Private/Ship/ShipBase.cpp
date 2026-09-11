@@ -8,8 +8,11 @@
 #include "Ship/CannonballProjectile.h"
 #include "BuoyancyComponent.h"
 #include "Ship/CombatComponent.h" // 6.2에서 만든 실제 경로에 맞게
+#include "SystemManager/StarizonGameInstance.h" // 전투 레벨(명중률 보너스)
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/SkeletalMeshComponent.h" 
+#include "Components/SkeletalMeshComponent.h"
 
 //AnchorCurve는 에디터에서 만들어야 하는 에셋이에요. 아직 없으면 
 // 콘텐츠 브라우저에서 우클릭 → Miscellaneous → Curve → CurveFloat 선택해서 만들고, 
@@ -39,6 +42,14 @@ AShipBase::AShipBase()
     AnchorChainRoot = CreateDefaultSubobject<USceneComponent>(TEXT("AnchorChainRoot"));
     AnchorChainRoot->SetupAttachment(RootComponent);
 
+    // 기본 브로드사이드 5문 (뱃머리~배꼬리). BP에서 배 크기에 맞게 조정.
+    CannonMuzzleOffsets = {
+        FVector(400.f, 0.f, 0.f),
+        FVector(200.f, 0.f, 0.f),
+        FVector(0.f,   0.f, 0.f),
+        FVector(-200.f, 0.f, 0.f),
+        FVector(-400.f, 0.f, 0.f)
+    };
 }
 
 // Called when the game starts or when spawned
@@ -196,39 +207,105 @@ float AShipBase::ApplyWindModifier()
     return WindStrength * AlignmentFactor;
 }
 
-void AShipBase::FireCannonLeft(FRotator AimOffset)
+void AShipBase::SpawnVolley(USceneComponent* MuzzlePoint, FRotator AimOffset)
 {
-    if (!CanFireLeft() || !ProjectileClass || !LeftCannonPoint || !GetWorld())
+    const FVector MuzzleLocation = MuzzlePoint->GetComponentLocation();
+    const FRotator FireRotation = MuzzlePoint->GetComponentRotation() + AimOffset;
+    const FVector FireDir = FireRotation.Vector();
+
+    // ── 명중률 → 탄퍼짐 반각 ──────────────────────────────
+    // 조준 방향으로 트레이스해 목표까지 거리 추정 → CalculateHitChance(거리) + 전투레벨 보너스
+    float HitChance = 60.f;
+    if (Combat && GetWorld())
     {
-        return;
+        FHitResult AimHit;
+        FCollisionQueryParams Q;
+        Q.AddIgnoredActor(this);
+        const bool bHit = GetWorld()->LineTraceSingleByChannel(
+            AimHit, MuzzleLocation, MuzzleLocation + FireDir * MaxCannonRange, ECC_Visibility, Q);
+        const float AimDistCm = bHit ? AimHit.Distance : MaxCannonRange;
+
+        HitChance = Combat->CalculateHitChance(AimDistCm / 100.f); // 미터 단위로 전달
+        if (const UStarizonGameInstance* GI = GetGameInstance<UStarizonGameInstance>())
+        {
+            HitChance += Combat->GetAccuracyBonus(GI->GetCombatLevel());
+        }
+        HitChance = FMath::Clamp(HitChance, 0.f, 100.f);
     }
 
-    const FVector SpawnLocation = LeftCannonPoint->GetComponentLocation();
-    const FRotator SpawnRotation = LeftCannonPoint->GetComponentRotation() + AimOffset;
+    const float SpreadHalfAngleDeg = MaxSpreadHalfAngleDegrees * (1.f - HitChance / 100.f);
+    const float SpreadHalfAngleRad = FMath::DegreesToRadians(SpreadHalfAngleDeg);
 
     FActorSpawnParameters SpawnParams;
     SpawnParams.Owner = this;
     SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-    GetWorld()->SpawnActor<ACannonballProjectile>(ProjectileClass, SpawnLocation, SpawnRotation, SpawnParams);
+    TArray<AActor*> VolleyBalls;
+    auto SpawnOneShot = [&](const FVector& Loc)
+    {
+        // 명중률 반영 — 발사 방향을 반각 이내로 랜덤 편향
+        const FVector ShotDir = (SpreadHalfAngleRad > KINDA_SMALL_NUMBER)
+            ? FMath::VRandCone(FireDir, SpreadHalfAngleRad)
+            : FireDir;
+        if (AActor* Ball = GetWorld()->SpawnActor<ACannonballProjectile>(ProjectileClass, Loc, ShotDir.Rotation(), SpawnParams))
+        {
+            VolleyBalls.Add(Ball);
+        }
+    };
+
+    if (CannonMuzzleOffsets.Num() == 0)
+    {
+        SpawnOneShot(MuzzleLocation);
+    }
+    else
+    {
+        // 오프셋은 배의 앞뒤축 기준(로컬)
+        for (const FVector& LocalOffset : CannonMuzzleOffsets)
+        {
+            SpawnOneShot(MuzzleLocation + GetActorTransform().TransformVector(LocalOffset));
+        }
+    }
+
+    // 같은 일제사격 포탄끼리는 충돌 무시 — 총구 근처에서 서로 부딪혀 터지거나 궤도가 튀는 것 방지
+    for (AActor* A : VolleyBalls)
+    {
+        UPrimitiveComponent* APrim = A ? Cast<UPrimitiveComponent>(A->GetRootComponent()) : nullptr;
+        if (!APrim) continue;
+        for (AActor* Other : VolleyBalls)
+        {
+            if (Other && Other != A)
+            {
+                APrim->IgnoreActorWhenMoving(Other, true);
+            }
+        }
+    }
+
+    // [진단 — 검증 후 제거]
+    UE_LOG(LogTemp, Warning, TEXT("[SpawnVolley] %d발 | 명중률=%.0f%% → 탄퍼짐 반각=%.1f도"),
+        FMath::Max(1, CannonMuzzleOffsets.Num()), HitChance, SpreadHalfAngleDeg);
+}
+
+void AShipBase::FireCannonLeft(FRotator AimOffset)
+{
+    // [진단 — 검증 후 원래 한 줄 조건으로 되돌릴 것]
+    if (!CanFireLeft())   { UE_LOG(LogTemp, Warning, TEXT("[FireCannonLeft] 재장전 중 (ReloadTime=%.1f)"), ReloadTime); return; }
+    if (!ProjectileClass) { UE_LOG(LogTemp, Warning, TEXT("[FireCannonLeft] ProjectileClass NULL — BP Combat 카테고리 확인")); return; }
+    if (!LeftCannonPoint) { UE_LOG(LogTemp, Warning, TEXT("[FireCannonLeft] LeftCannonPoint NULL")); return; }
+    if (!GetWorld())      { return; }
+
+    SpawnVolley(LeftCannonPoint, AimOffset);
     LastFireTimeLeft = GetWorld()->GetRealTimeSeconds();
 }
 
 void AShipBase::FireCannonRight(FRotator AimOffset)
 {
-    if (!CanFireRight() || !ProjectileClass || !RightCannonPoint || !GetWorld())
-    {
-        return;
-    }
+    // [진단 — 검증 후 원래 한 줄 조건으로 되돌릴 것]
+    if (!CanFireRight())   { UE_LOG(LogTemp, Warning, TEXT("[FireCannonRight] 재장전 중 (ReloadTime=%.1f)"), ReloadTime); return; }
+    if (!ProjectileClass)  { UE_LOG(LogTemp, Warning, TEXT("[FireCannonRight] ProjectileClass NULL — BP Combat 카테고리 확인")); return; }
+    if (!RightCannonPoint) { UE_LOG(LogTemp, Warning, TEXT("[FireCannonRight] RightCannonPoint NULL")); return; }
+    if (!GetWorld())       { return; }
 
-    const FVector SpawnLocation = RightCannonPoint->GetComponentLocation();
-    const FRotator SpawnRotation = RightCannonPoint->GetComponentRotation() + AimOffset;
-
-    FActorSpawnParameters SpawnParams;
-    SpawnParams.Owner = this;
-    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-    GetWorld()->SpawnActor<ACannonballProjectile>(ProjectileClass, SpawnLocation, SpawnRotation, SpawnParams);
+    SpawnVolley(RightCannonPoint, AimOffset);
     LastFireTimeRight = GetWorld()->GetRealTimeSeconds();
 }
 

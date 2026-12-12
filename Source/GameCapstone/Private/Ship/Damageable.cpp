@@ -1,8 +1,9 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+﻿// 프로젝트 설정의 설명 페이지에 저작권 정보를 작성합니다.
 
 
+// Ship/Damageable.h에 선언된 형식과 함수를 이 구현에서 사용할 수 있게 포함합니다.
 #include "Ship/Damageable.h"
 
-// Add default functionality here for any IDamageable functions that are not pure virtual.
+// 순수 가상이 아닌 피해 인터페이스 함수의 기본 구현을 둘 수 있는 위치입니다.
 
 // 실제 동작은 이 인터페이스를 구현하는 각 클래스(AShipPawn 등)에서 정의
